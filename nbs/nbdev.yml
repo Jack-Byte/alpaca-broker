@@ -1,0 +1,9 @@
+project:
+  output-dir: _docs
+
+website:
+  title: "alpaca-broker"
+  site-url: "https://Jack-Byte.github.io/alpaca-broker"
+  description: ""
+  repo-branch: main
+  repo-url: "https://github.com/Jack-Byte/alpaca-broker"
