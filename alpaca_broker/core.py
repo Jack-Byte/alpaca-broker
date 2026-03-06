@@ -4,12 +4,16 @@
 
 # %% auto #0
 __all__ = ['POSITION_TYPES', 'ORDER_KEYS', 'ORDER_TYPES', 'init', 'cast_fields', 'get_account', 'get_positions', 'get_orders',
-           'buy', 'sell']
+           'buy', 'sell', 'cancel_order', 'cancel_all_orders', 'get_quote', 'get_price_history', 'get_snapshot']
 
 # %% ../nbs/00_core.ipynb #ea997e73
 from alpaca.trading.client import TradingClient
+from alpaca.data.historical import StockHistoricalDataClient
+from alpaca.data.requests import StockLatestQuoteRequest, StockBarsRequest, StockSnapshotRequest
 from alpaca.trading.requests import MarketOrderRequest, LimitOrderRequest, StopLimitOrderRequest, GetOrdersRequest, GetPortfolioHistoryRequest, ReplaceOrderRequest
 from alpaca.trading.enums import OrderSide, TimeInForce, OrderSide, QueryOrderStatus
+from alpaca.data.timeframe import TimeFrame
+from datetime import datetime, timedelta, timezone
 import os
 
 def init(api_key:str=None, secret_key:str=None, paper:bool=False):
@@ -18,8 +22,9 @@ def init(api_key:str=None, secret_key:str=None, paper:bool=False):
     secret_key = secret_key or os.getenv('ALPACA_SECRET_KEY')
     global trading_client
     trading_client = TradingClient(api_key, secret_key, paper=paper)
+    global shd_client
+    shd_client = StockHistoricalDataClient(api_key, secret_key)
     return trading_client
-
 
 # %% ../nbs/00_core.ipynb #e1d5e129
 POSITION_TYPES = {'avg_entry_price': float, 'qty': float, 'qty_available': float, 'cost_basis': float, 
@@ -124,3 +129,56 @@ def sell(symbol: str, qty: float, limit_price: float = None) -> dict:
                                    side=OrderSide.SELL, time_in_force=TimeInForce.DAY)
     result = trading_client.submit_order(order_data=order)
     return result.model_dump()
+
+# %% ../nbs/00_core.ipynb #0552bcd0
+def cancel_order(order_id:str):
+    "Cancel a single order by its ID (str)."
+    return trading_client.cancel_order_by_id(order_id)
+
+def cancel_all_orders():
+    "Cancel all open orders. Returns list of CancelOrderResponse."
+    return trading_client.cancel_orders()
+
+# %% ../nbs/00_core.ipynb #3b0afac6
+def get_quote(symbol_or_symbols: str | list[str]) -> dict:
+    """Get latest bid, ask, and mid price for one or more symbols.
+    symbol_or_symbols: a single ticker string or list of tickers."""
+    if isinstance(symbol_or_symbols, str):
+        symbol_or_symbols = [symbol_or_symbols]
+    request = StockLatestQuoteRequest(symbol_or_symbols=symbol_or_symbols)
+    quotes = shd_client.get_stock_latest_quote(request)
+    result = {}
+    for sym, q in quotes.items():
+        bid = q.bid_price or 0.0
+        ask = q.ask_price or 0.0
+        mid = (bid + ask) / 2 if bid and ask else bid or ask
+        result[sym] = {'bid': bid, 'ask': ask, 'mid': mid, 'timestamp': q.timestamp}
+    return result if len(result) > 1 else result[symbol_or_symbols[0]]
+
+# %% ../nbs/00_core.ipynb #038ae8c6
+def get_price_history(symbol_or_symbols: str | list[str],
+                      days: int = 30,
+                      timeframe: TimeFrame = TimeFrame.Day) -> dict:
+    """Get historical bars for one or more symbols.
+    symbol_or_symbols: single ticker or list of tickers.
+    days: number of calendar days to look back (default 30).
+    timeframe: TimeFrame.Day, .Hour, .Minute, .Week, .Month (default Day)."""
+    if isinstance(symbol_or_symbols, str):
+        symbol_or_symbols = [symbol_or_symbols]
+    start = datetime.now(timezone.utc) - timedelta(days=days)
+    request = StockBarsRequest(symbol_or_symbols=symbol_or_symbols,
+                               timeframe=timeframe, start=start)
+    bars = shd_client.get_stock_bars(request)
+    result = {sym: bars.data[sym] for sym in symbol_or_symbols if sym in bars.data.keys()}
+    return result if len(result) > 1 else result[symbol_or_symbols[0]]
+
+# %% ../nbs/00_core.ipynb #eadf6eb5
+def get_snapshot(symbol_or_symbols: str | list[str]) -> dict:
+    """Get a full snapshot for one or more symbols: latest quote, trade,
+    minute bar, daily bar, and previous daily bar.
+    symbol_or_symbols: single ticker or list of tickers."""
+    if isinstance(symbol_or_symbols, str):
+        symbol_or_symbols = [symbol_or_symbols]
+    request = StockSnapshotRequest(symbol_or_symbols=symbol_or_symbols)
+    snapshots = shd_client.get_stock_snapshot(request)
+    return snapshots if len(snapshots) > 1 else snapshots[symbol_or_symbols[0]]
